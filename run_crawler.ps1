@@ -34,12 +34,26 @@ if (-not $PY) {
 }
 
 Note "시작 ($PY)"
+# 텔레그램 발송 실패로 사이트 배포까지 멈추던 문제(2026-11-20~30) → 발송은 '실패해도 계속' 단계.
+# 대신 끝에서 exit 1 로 끝내 ops 감시에는 실패로 잡히게 한다.
+$Soft = @('notify_telegram.py')
+$SoftFailed = @()
 foreach ($step in 'crawler.py', 'enrich.py', 'signals.py', 'financials.py', 'notify_telegram.py', 'publish.py') {
     & $PY $step
     if ($LASTEXITCODE -ne 0) {
+        if ($Soft -contains $step) {
+            Note "FAIL $step 종료코드 $LASTEXITCODE — 배포는 계속 진행"
+            $SoftFailed += $step
+            try { & $PY C:\ohai\telegram-notify\notify.py "스톡브리프: 아침 브리핑 발송 실패 (사이트 배포는 계속)" | Out-Null } catch { }
+            continue
+        }
         Note "FAIL $step 종료코드 $LASTEXITCODE — 이후 단계 중단"
         try { & $PY C:\ohai\telegram-notify\notify.py "스톡브리프 실패: $step (종료코드 $LASTEXITCODE)" | Out-Null } catch { }
         exit 1
     }
+}
+if ($SoftFailed.Count -gt 0) {
+    Note "완료 (일부 실패: $($SoftFailed -join ', '))"
+    exit 1
 }
 Note "완료"

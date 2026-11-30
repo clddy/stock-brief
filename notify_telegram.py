@@ -134,10 +134,46 @@ def build_message(data):
 
     engine = data.get("enrich_engine", "")
     if engine == "translate":
-        lines.append("<i>※ 뉴스는 자동 번역(요약 없음) 상태. Gemini 무료 키를 넣으면 요약이 붙습니다.</i>")
+        lines.append("<i>※ 일부 뉴스는 자동 번역(요약 없음) 상태입니다.</i>")
 
-    msg = "\n".join(lines)
-    return msg[:4000]  # 텔레그램 4096자 제한 여유
+    return fit_lines(lines)
+
+
+MSG_LIMIT = 3900   # 텔레그램 4096자 제한 여유
+
+
+def fit_lines(lines, limit=MSG_LIMIT):
+    """줄 단위로 한도까지만 담는다. 예전처럼 문자열을 [:4000] 으로 자르면 <a href> 태그 한가운데서 잘려
+    텔레그램이 HTML 파싱 오류로 거부했다(2026-11-20~30 발송 실패·배포 중단의 원인)."""
+    tail = "<i>…(이하 생략 — 대시보드에서 확인)</i>"
+    out, n = [], 0
+    for ln in lines:
+        if n + len(ln) + 1 > limit - len(tail) - 1:
+            out.append(tail)
+            break
+        out.append(ln)
+        n += len(ln) + 1
+    return "\n".join(out)
+
+
+def _send_logged(text, parse_mode):
+    """send() 는 실패 사유를 stderr 에만 찍어서 로그에 안 남았다 → 가로채서 반환(토큰은 가림)."""
+    import io as _io
+    buf, old = _io.StringIO(), sys.stderr
+    sys.stderr = buf
+    try:
+        ok = send(text, parse_mode=parse_mode)
+    finally:
+        sys.stderr = old
+    err = buf.getvalue().strip()
+    try:
+        import notify as _nt
+        tok = _nt._load_config()[0]
+        if tok:
+            err = err.replace(tok, "<TOKEN>")
+    except Exception:
+        pass
+    return ok, err
 
 
 def main():
@@ -146,8 +182,16 @@ def main():
         sys.exit(1)
     data = json.loads((BASE / "data.json").read_text(encoding="utf-8"))
     msg = build_message(data)
-    ok = send(msg, parse_mode="HTML")
-    log("sent" if ok else "send failed")
+    ok, err = _send_logged(msg, "HTML")
+    if ok:
+        log(f"sent ({len(msg)}자)")
+    else:
+        log(f"send failed (HTML, {len(msg)}자): {err[:300]}")
+        import html as _html
+        import re as _re
+        plain = _html.unescape(_re.sub(r"<[^>]+>", "", msg))   # 서식 없이라도 내용은 전달
+        ok, err2 = _send_logged(plain, None)
+        log("sent as plain text (서식 없이)" if ok else f"plain send failed: {err2[:300]}")
     sys.exit(0 if ok else 1)
 
 
