@@ -1,1 +1,1 @@
-window.STOCK_VERSION = {"build": 175, "date": "2026-12-15"};
+window.STOCK_VERSION = {"build": 176, "date": "2026-12-16"};
