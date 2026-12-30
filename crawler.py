@@ -309,6 +309,31 @@ def ticker_news_one(t, name):
 CHART_DIR = BASE / "chart"
 
 
+def fetch_index(sym="^GSPC", name="S&P 500"):
+    """지수 1년 일봉 OHLCV → 상단 일봉 차트용. 실패하면 None (대시보드는 차트만 숨김)."""
+    try:
+        df = yf.download(sym, period="1y", interval="1d", auto_adjust=False,
+                         progress=False, multi_level_index=False)
+        df = df.dropna(subset=["Open", "High", "Low", "Close"])
+        if len(df) < 30:
+            return None
+        idx = df.index
+        d0 = idx[0].date()
+        r2 = lambda col: [round(float(v), 2) for v in df[col].tolist()]
+        c = r2("Close")
+        return {
+            "sym": sym, "name": name, "d0": str(d0),
+            "dd": [(d.date() - d0).days for d in idx],
+            "o": r2("Open"), "h": r2("High"), "l": r2("Low"), "c": c,
+            "v": [int(v) if v == v else 0 for v in df["Volume"].tolist()],
+            "chg": round((c[-1] - c[-2]) / c[-2] * 100, 2),
+            "asof": str(idx[-1].date()),
+        }
+    except Exception as e:
+        log(f"  index fail {sym}: {e}")
+        return None
+
+
 def write_chart_files(quotes):
     """종목별 고가·저가를 chart/<티커>.js 로 저장(상세 화면 열 때만 로드 → data.js 비대화 방지).
     spark 와 같은 인덱스. file:// 에서도 되도록 JSON 이 아니라 스크립트로 쓴다."""
@@ -390,6 +415,9 @@ def main():
 
     write_chart_files(quotes)
 
+    spx = fetch_index()
+    log(f"index: {'S&P 500 ' + str(len(spx['c'])) + ' bars' if spx else 'FAIL'}")
+
     data = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "groups": [
@@ -406,6 +434,8 @@ def main():
         "group_news": group_news,
         "theme_news": theme_news,
     }
+    if spx:
+        data["spx"] = spx
 
     js = "window.STOCK_DATA = " + json.dumps(data, ensure_ascii=False) + ";"
     (BASE / "data.js").write_text(js, encoding="utf-8")

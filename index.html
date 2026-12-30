@@ -100,6 +100,21 @@
 
   main { max-width: 1140px; margin: 0 auto; padding: 24px; }
 
+  .spxbox { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 14px 16px 10px; margin-bottom: 18px; }
+  .spxh { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .spxh .ttl { font-size: 17px; font-weight: 700; }
+  .spxh .ttl small { font-size: 12px; font-weight: 500; color: var(--ink3); margin-left: 4px; }
+  .spxh .last { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .spxh .chgs { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; display: flex; gap: 10px; }
+  .spxh .chgs small { font-weight: 500; color: var(--ink3); margin-right: 3px; }
+  .spxh .spacer { flex: 1; }
+  .spxinfo { font-size: 12.5px; color: var(--ink2); font-variant-numeric: tabular-nums; margin: 6px 0 4px; min-height: 18px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .spxinfo b { color: var(--ink); font-weight: 600; }
+  .spxchart { width: 100%; touch-action: pan-y; }
+  .spxchart svg { display: block; width: 100%; }
+  .spxleg { display: flex; gap: 14px; font-size: 11.5px; color: var(--ink3); margin-top: 4px; flex-wrap: wrap; }
+  .spxleg i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+
   .movers { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 26px; }
   .movers::-webkit-scrollbar { height: 0; }
   .chip {
@@ -338,6 +353,23 @@
 </header>
 
 <main>
+  <section id="spxBox" class="spxbox hidden">
+    <div class="spxh">
+      <span class="ttl">S&amp;P 500<small>일봉</small></span>
+      <span class="last" id="spxLast"></span>
+      <span class="chgs" id="spxChgs"></span>
+      <span class="spacer"></span>
+      <div class="seg" id="spxSeg" title="S&amp;P 500 차트 기간">
+        <button data-r="1m">1개월</button>
+        <button data-r="3m">3개월</button>
+        <button data-r="6m" class="on">6개월</button>
+        <button data-r="1y">1년</button>
+      </div>
+    </div>
+    <div class="spxinfo" id="spxInfo"></div>
+    <div class="spxchart" id="spxChart"></div>
+    <div class="spxleg"><span><i style="background:var(--up)"></i>상승 봉</span><span><i style="background:var(--down)"></i>하락 봉</span><span><i style="background:#ff9500"></i>20일 이평</span><span><i style="background:#34c759"></i>60일 이평</span><span>아래 막대 = 거래량 · 차트 위에 마우스를 올리면 그날 시세</span></div>
+  </section>
   <div id="movers" class="movers"></div>
   <div id="oversold"></div>
   <h2>관심 테마 뉴스 <small>최근 72시간 · Google News</small></h2>
@@ -468,6 +500,123 @@ function renderMovers() {
   }).join("");
 }
 renderMovers();
+// ---- S&P 500 일봉 (crawler.py fetch_index → D.spx). 켤 때마다 6개월로 시작
+const SPX_DAYS = { "1m": 30, "3m": 91, "6m": 182, "1y": 365 };
+let SPX_R = "6m", SPX_HOVER = null;
+function spxMA(c, p) {
+  const out = new Array(c.length).fill(null); let s = 0;
+  for (let i = 0; i < c.length; i++) { s += c[i]; if (i >= p) s -= c[i - p]; if (i >= p - 1) out[i] = s / p; }
+  return out;
+}
+function spxDate(S, i) {
+  const [y, m, d] = S.d0.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d) + S.dd[i] * 864e5);
+}
+function niceStep(r, k) { const raw = r / k, e = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / e; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * e; }
+function renderSpx() {
+  const S = D.spx, box = $("#spxBox");
+  if (!S || !S.c || S.c.length < 30) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const el = $("#spxChart"), W = Math.max(280, Math.round(el.clientWidth || box.clientWidth - 32));
+  if (!el.clientWidth) { setTimeout(renderSpx, 200); return; }
+  const n = S.c.length, last = S.c[n - 1];
+  const cut = S.dd[n - 1] - SPX_DAYS[SPX_R];
+  let i0 = 0; while (i0 < n - 1 && S.dd[i0] < cut) i0++;
+  const ma20 = spxMA(S.c, 20), ma60 = spxMA(S.c, 60);
+  // 헤더: 종가, 오늘, 기간 등락률
+  const pc = (last - S.c[i0]) / S.c[i0] * 100, col = v => `var(--${v >= 0 ? "up" : "down"})`;
+  $("#spxLast").textContent = fmt(last);
+  $("#spxChgs").innerHTML = `<span style="color:${col(S.chg)}"><small>오늘</small>${chgTxt(S.chg)}</span><span style="color:${col(pc)}"><small>${$("#spxSeg .on").textContent}</small>${chgTxt(Math.round(pc * 100) / 100)}</span>`;
+  // 배치
+  const H = W < 640 ? 250 : 360, padR = 62, padB = 22, padT = 8, volH = Math.round(H * .16);
+  const pw = W - padR, priceBot = H - padB - volH - 6;
+  const cnt = n - i0, slot = pw / cnt, bw = Math.max(1, Math.min(14, slot * .66));
+  let mn = Infinity, mx = -Infinity, vmx = 0;
+  for (let i = i0; i < n; i++) {
+    mn = Math.min(mn, S.l[i]); mx = Math.max(mx, S.h[i]); vmx = Math.max(vmx, S.v[i] || 0);
+    [ma20[i], ma60[i]].forEach(v => { if (v != null) { mn = Math.min(mn, v); mx = Math.max(mx, v); } });
+  }
+  const pad = (mx - mn) * .04 || 1; mn -= pad; mx += pad;
+  const X = i => (i - i0 + .5) * slot;
+  const Y = v => padT + (mx - v) * (priceBot - padT) / (mx - mn);
+  const f1 = v => v.toFixed(1);
+  let g = "";
+  // 가격 눈금
+  const st = niceStep(mx - mn, W < 640 ? 4 : 6);
+  for (let v = Math.ceil(mn / st) * st; v <= mx; v += st) {
+    g += `<line x1="0" x2="${pw}" y1="${f1(Y(v))}" y2="${f1(Y(v))}" stroke="var(--line)"/>`;
+    g += `<text x="${pw + 6}" y="${f1(Y(v) + 4)}" font-size="11" fill="var(--ink3)">${v.toLocaleString("en-US")}</text>`;
+  }
+  // 날짜 눈금: 1개월은 주 단위(월/일), 나머지는 월 바뀌는 날
+  let prevM = -1, lastLX = -99;
+  for (let i = i0; i < n; i++) {
+    const d = spxDate(S, i), m = d.getUTCMonth();
+    let lab = null;
+    if (SPX_R === "1m") { if ((i - i0) % 5 === 0) lab = `${m + 1}/${d.getUTCDate()}`; }
+    else if (m !== prevM && i > i0) lab = m === 0 ? `${d.getUTCFullYear()}.1월` : `${m + 1}월`;
+    prevM = m;
+    if (lab && X(i) > 16 && X(i) - lastLX > 44) {
+      g += `<line x1="${f1(X(i))}" x2="${f1(X(i))}" y1="${padT}" y2="${H - padB}" stroke="var(--line)"/>`;
+      g += `<text x="${f1(X(i))}" y="${H - 6}" font-size="11" fill="var(--ink3)" text-anchor="middle">${lab}</text>`;
+      lastLX = X(i);
+    }
+  }
+  // 거래량
+  const vb = H - padB;
+  for (let i = i0; i < n; i++) {
+    const vh = vmx ? (S.v[i] || 0) / vmx * volH : 0, up = S.c[i] >= S.o[i];
+    g += `<rect x="${f1(X(i) - bw / 2)}" y="${f1(vb - vh)}" width="${f1(bw)}" height="${f1(vh)}" fill="var(--${up ? "up" : "down"})" opacity=".28"/>`;
+  }
+  // 캔들
+  for (let i = i0; i < n; i++) {
+    const o = S.o[i], c = S.c[i], up = c >= o, cl = `var(--${up ? "up" : "down"})`;
+    const yt = Y(Math.max(o, c)), yb = Y(Math.min(o, c));
+    g += `<line x1="${f1(X(i))}" x2="${f1(X(i))}" y1="${f1(Y(S.h[i]))}" y2="${f1(Y(S.l[i]))}" stroke="${cl}" stroke-width="1"/>`;
+    g += `<rect x="${f1(X(i) - bw / 2)}" y="${f1(yt)}" width="${f1(bw)}" height="${f1(Math.max(1, yb - yt))}" fill="${cl}"/>`;
+  }
+  // 이동평균
+  const mline = (a, cl) => { let d = ""; for (let i = i0; i < n; i++) if (a[i] != null) d += `${d ? "L" : "M"}${f1(X(i))},${f1(Y(a[i]))}`; return d ? `<path d="${d}" fill="none" stroke="${cl}" stroke-width="1.6" opacity=".9" stroke-linejoin="round"/>` : ""; };
+  g += mline(ma60, "#34c759") + mline(ma20, "#ff9500");
+  // 현재가 선 + 오른쪽 라벨
+  const yl = Y(last), lc = col(S.chg);
+  g += `<line x1="0" x2="${pw}" y1="${f1(yl)}" y2="${f1(yl)}" stroke="${lc}" stroke-dasharray="3 3" opacity=".8"/>`;
+  g += `<rect x="${pw + 2}" y="${f1(yl - 9)}" width="${padR - 2}" height="18" rx="4" fill="${lc}"/><text x="${pw + 6}" y="${f1(yl + 4)}" font-size="11" font-weight="700" fill="#fff">${fmt(last)}</text>`;
+  // 마우스 위치
+  if (SPX_HOVER != null && SPX_HOVER >= i0 && SPX_HOVER < n) {
+    g += `<line x1="${f1(X(SPX_HOVER))}" x2="${f1(X(SPX_HOVER))}" y1="${padT}" y2="${vb}" stroke="var(--ink2)" stroke-dasharray="2 3"/>`;
+  }
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="inherit">${g}<rect class="spxhit" x="0" y="0" width="${pw}" height="${H}" fill="transparent"/></svg>`;
+  el.dataset.i0 = i0; el.dataset.slot = slot;
+  spxInfo(SPX_HOVER != null && SPX_HOVER >= i0 ? SPX_HOVER : n - 1);
+}
+function spxInfo(i) {
+  const S = D.spx, d = spxDate(S, i), prev = i > 0 ? S.c[i - 1] : S.o[i], ch = (S.c[i] - prev) / prev * 100;
+  const wd = "일월화수목금토"[d.getUTCDay()];
+  $("#spxInfo").innerHTML = `<span><b>${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} (${wd})</b></span>`
+    + `<span>시 <b>${fmt(S.o[i])}</b></span><span>고 <b>${fmt(S.h[i])}</b></span><span>저 <b>${fmt(S.l[i])}</b></span><span>종 <b>${fmt(S.c[i])}</b></span>`
+    + `<span style="color:var(--${ch >= 0 ? "up" : "down"});font-weight:700">${chgTxt(Math.round(ch * 100) / 100)}</span>`
+    + (S.v[i] ? `<span>거래량 <b>${(S.v[i] / 1e9).toFixed(2)}B</b></span>` : "");
+}
+(() => {
+  const el = $("#spxChart");
+  const at = e => {
+    const svg = el.querySelector("svg"); if (!svg || !D.spx) return null;
+    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * (svg.viewBox.baseVal.width / r.width);
+    const i = +el.dataset.i0 + Math.floor(x / +el.dataset.slot);
+    return Math.max(+el.dataset.i0, Math.min(D.spx.c.length - 1, i));
+  };
+  el.addEventListener("pointermove", e => { const i = at(e); if (i != null && i !== SPX_HOVER) { SPX_HOVER = i; renderSpx(); } });
+  el.addEventListener("pointerleave", () => { SPX_HOVER = null; renderSpx(); });
+  $("#spxSeg").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    SPX_R = b.dataset.r; SPX_HOVER = null;
+    $("#spxSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    renderSpx();
+  });
+  let rw = 0;
+  if (window.ResizeObserver) new ResizeObserver(() => { const w = el.clientWidth; if (w && w !== rw) { rw = w; renderSpx(); } }).observe(el);
+  renderSpx();
+})();
 // MFI 신호 (signals.py 결과): ① 30↓ N거래일+ 지속 ② 오늘 30↑ 회복 — 악재 없음 / 제외(악재)
 function renderOversold() {
   const mf = (D.signals || {}).mfi, el = $("#oversold");
